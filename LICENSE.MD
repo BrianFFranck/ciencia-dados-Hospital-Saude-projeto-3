@@ -1,6 +1,6 @@
 # Declaração de Direitos Autorais e Propriedade Intelectual Académica
 
-**Projeto:** EAntecipação de Hipoglicemia com Monitorização Contínua da Glicose 
+**Projeto:** Antecipação de Hipoglicemia com Monitorização Contínua da Glicose 
 **Unidade Curricular:** Ciência de Dados para a Saúde  
 **Instituição:** Universidade Lusófona de Humanidades e Tecnologias  
 **Ano Letivo:** 2026/2027
