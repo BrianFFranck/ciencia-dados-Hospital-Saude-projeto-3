@@ -24,11 +24,11 @@ Pipeline reprodutível que transforma as medições de CGM de `data/dados_cgm.cs
 
 ## Requisitos
 
-- Python 3.12 ou superior (testado com Python 3.12.16 e 3.14.10)
+- Python 3.12 ou superior 
 - Bibliotecas, com as versões mínimas em `requirements.txt`:
-  - `pandas` (testado com 2.2 e 3.1)
+  - `pandas` 
   - `numpy`
-  - `scikit-learn` (testado com 1.5 e 1.9)
+  - `scikit-learn` 
 
 ## Como executar
 
