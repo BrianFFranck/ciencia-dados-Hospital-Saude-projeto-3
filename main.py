@@ -221,6 +221,16 @@ def analisar_regularidade(df_ordenado: pd.DataFrame) -> list[str]:
     L.append("Intervalos entre medições consecutivas (dentro de cada doente):")
     for minutos, n in contagem.items():
         L.append(f"  {minutos:>6.0f} min : {n}")
+    L.append("Por categoria (Tarefa 3):")
+    L.append(f"  0 min (timestamp repetido) : {int((dif == 0).sum())}")
+    for m in (5, 10, 15):
+        L.append(f"  {m} min : {int((dif == m).sum())}")
+    L.append(f"  >= 20 min : {int((dif >= 20).sum())}")
+    longos = dif[dif >= 20]
+    for i in longos.index:
+        L.append(f"    segmento longo sem medições: "
+                 f"{df_ordenado.loc[i, 'doente_id']}, {longos[i]:.0f} min, "
+                 f"sinal retomado em {df_ordenado.loc[i, 'timestamp']}")
     L.append(f"Total de intervalos : {len(dif)}")
     L.append(f"Mediana do intervalo : {dif.median():.0f} min")
     L.append(f"Proporção de intervalos = 5min: {(dif == PASSO_MIN).mean():.2%}")
@@ -291,7 +301,7 @@ def tratar_gaps(grelha: pd.DataFrame
     L.append(f"Missingness ANTES da regra de interpolação: "
              f"{n_nan_antes} ({n_nan_antes / n:.2%})")
     L.append(f"Regra: interpolação linear no tempo, só lacunas interiores "
-             f"de ate {MAX_POSICOES_INTERPOLAVEIS} posições "
+             f"de até {MAX_POSICOES_INTERPOLAVEIS} posições "
              f"(<= {MAX_POSICOES_INTERPOLAVEIS * PASSO_MIN} min).")
     L.append(f"Valores interpolados : {n_interp}")
     L.append(f"Valores que permanecem NaN : {n_nan_depois}")
@@ -315,7 +325,7 @@ def tratar_gaps(grelha: pd.DataFrame
 # Resumo horário
 # ---------------------------------------------------------------------------
 
-def resumir_por_hora(grelha: pd.DataFrame) -> pd.DataFrame:
+def resumir_por_hora(grelha: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     """Downsampling (reduzir dados) horário da glicose analítica, por doente.
 
     Convenção: inte [HH:00, HH+1:00) identificados pelo instante inicial
@@ -486,11 +496,14 @@ def construir_X_y(modelacao: pd.DataFrame
 # ---------------------------------------------------------------------------
 
 def separar_treino_teste_temporal(modelacao: pd.DataFrame
-                                  ) -> tuple[pd.Index, pd.Index, pd.DataFrame]:
+                                  ) -> tuple[pd.Index, pd.Index, pd.DataFrame,
+                                             list[str]]:
     """70% iniciais de cada doente para treino e 30% finais para teste.
 
-    a partição é determinada pela ordem temporal. Devolve os
-    índices (partilhados pelos dois modelos) e os timestamps de fronteira
+    A partição é determinada pela ordem temporal. Um doente sem linhas
+    suficientes para as duas partições é excluído e registado como AVISO.
+    Devolve os índices (partilhados pelos dois modelos), os timestamps de
+    fronteira e os avisos.
     """
     idx_treino, idx_teste, fronteiras, avisos = [], [], [], []
     for doente, d in modelacao.groupby("doente_id"):
@@ -627,6 +640,21 @@ def escrever_resumo_modelos(resultados, y, idx_treino, idx_teste,
     L.append(comparar("especificidade", "Especificidade"))
     L.append(f"Falsos negativos: basal {b['FN']} vs temporal {t['FN']} "
              f"(de {int(y_te.sum())} eventos positivos no teste).")
+    dif_fn = b["FN"] - t["FN"]
+    if dif_fn > 0 and t["auc"] > b["auc"]:
+        resposta = (f"neste teste, a trajetória recente acrescentou informação "
+                    f"face à glicose atual isolada: menos {dif_fn} falsos "
+                    f"negativos e AUC {b['auc']:.3f} -> {t['auc']:.3f}.")
+    elif dif_fn < 0 and t["auc"] < b["auc"]:
+        resposta = ("neste teste, a trajetória recente não acrescentou "
+                    "informação: mais falsos negativos e AUC menor.")
+    else:
+        resposta = ("neste teste, os dois modelos têm desempenho semelhante "
+                    "ou as métricas apontam em sentidos opostos.")
+    L.append(f"Resposta à pergunta científica: {resposta}")
+    L.append(f"Dimensão: {len(y_te)} observações de teste, prevalência "
+             f"{y_te.mean():.2%}; uma diferença de {abs(dif_fn)} eventos não "
+             "deve ser sobreinterpretada.")
     L.append("")
     L.append("Cautelas: o teste são observações POSTERIORES dos mesmos "
              "doentes, não doentes novos; a amostra é pequena (8 doentes, "
