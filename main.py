@@ -33,8 +33,8 @@ HORIZONTE_POS = HORIZONTE_MIN // PASSO_MIN  # 6 posições na grelha de 5 min
 LIMIAR_HIPO = 70  # mg/dL
 MAX_POSICOES_INTERPOLAVEIS = 3  # lacunas de até 15 min (3 posições em falta)
 JANELA_MIN_PERIODOS = 3  # janela de 15 min = 3 pontos de 5 min, todos válidos
-EWM_SPAN = 6  # ~30 min de memória; só usa passado e presente
-FRACAO_TREINO = 0.70  # divisão temporal por doente
+EWM_SPAN = 6  # ~30 min de memória (passado e presente)
+FRACAO_TREINO = 0.70 #SPLIT
 RANDOM_STATE = 42
 
 FEATURES_BASAL = ["glicose_atual"]
@@ -51,7 +51,7 @@ TARGET = "hipoglicemia_30min"
 
 
 class ErroPipeline(Exception):
-    """Erro estrutural do pipeline, com mensagem compreensível."""
+    """Erro estrutural do pipeline, com mensagem compreensível"""
 
 
 def _titulo(texto: str) -> list[str]:
@@ -127,12 +127,12 @@ def auditar_dados(df: pd.DataFrame, n_invalidos: int,
     cob["duracao"] = cob["ultimo"] - cob["primeiro"]
     cob["n"] = por_doente.size()
 
-    L = _titulo("1. AUDITORIA INICIAL (Tarefa 1)")
+    L = _titulo("1. AUDITORIA INICIAL")
     L.append(f"Total de medições originais : {len(df)}")
-    L.append(f"Número de indivíduos        : {df['doente_id'].nunique()}")
-    L.append(f"Timestamps inválidos (NaT)  : {n_invalidos}")
-    L.append(f"Primeiro timestamp global   : {df['timestamp'].min()}")
-    L.append(f"Último timestamp global     : {df['timestamp'].max()}")
+    L.append(f"Número de indivíduos : {df['doente_id'].nunique()}")
+    L.append(f"Timestamps inválidos (NaT) : {n_invalidos}")
+    L.append(f"Primeiro timestamp global : {df['timestamp'].min()}")
+    L.append(f"Último timestamp global : {df['timestamp'].max()}")
     L.append("Ficheiro ordenado por doente/tempo à entrada: "
              + ("sim" if estava_ordenado else "não (ordenado pelo programa)"))
     L.append("Tipos (após conversão): " + ", ".join(
@@ -178,16 +178,16 @@ def resolver_timestamps_duplicados(df: pd.DataFrame
                        & (difer["maximo"] >= LIMIAR_HIPO)]
     n_excedentes = int(len(df) - len(g))
 
-    L = _titulo("2. TIMESTAMPS DUPLICADOS (Tarefa 2)")
+    L = _titulo("2. TIMESTAMPS DUPLICADOS")
     L.append(f"Pares doente_id + timestamp repetidos : {len(rep)}")
     L.append(f"  - duplicados completos (mesmo valor): {len(iguais)}")
     L.append(f"  - mesmo instante, valores diferentes: {len(difer)}")
     if len(difer):
         dif_max = int((difer["maximo"] - difer["minimo"]).max())
-        L.append(f"    diferença máxima entre valores    : {dif_max} mg/dL")
+        L.append(f"    diferença máxima entre valores : {dif_max} mg/dL")
     L.append(f"  - pares cuja escolha mudaria o lado do limiar de "
              f"{LIMIAR_HIPO} mg/dL: {len(atravessam)}")
-    L.append(f"Linhas excedentes removidas           : {n_excedentes}")
+    L.append(f"Linhas excedentes removidas : {n_excedentes}")
     L.append("Regra: duplicado completo -> 1 linha; valores diferentes -> "
              "menor valor (critério conservador). Sem médias.")
     L.append("Justificação: diferenças de 2-3 mg/dL são compatíveis com "
@@ -217,14 +217,14 @@ def analisar_regularidade(df_ordenado: pd.DataFrame) -> list[str]:
     dif = (df_ordenado.groupby("doente_id")["timestamp"].diff()
            .dropna().dt.total_seconds() / 60)
     contagem = dif.value_counts().sort_index()
-    L = _titulo("3. REGULARIDADE DA AQUISIÇÃO (Tarefa 3)")
+    L = _titulo("3. REGULARIDADE DA AQUISIÇÃO")
     L.append("Intervalos entre medições consecutivas (dentro de cada doente):")
     for minutos, n in contagem.items():
         L.append(f"  {minutos:>6.0f} min : {n}")
-    L.append(f"Total de intervalos           : {len(dif)}")
-    L.append(f"Mediana do intervalo          : {dif.median():.0f} min")
+    L.append(f"Total de intervalos : {len(dif)}")
+    L.append(f"Mediana do intervalo : {dif.median():.0f} min")
     L.append(f"Proporção de intervalos = 5min: {(dif == PASSO_MIN).mean():.2%}")
-    L.append(f"Maior intervalo               : {dif.max():.0f} min")
+    L.append(f"Maior intervalo : {dif.max():.0f} min")
     L.append("Conclusão: série aproximadamente regular (frequência nominal "
              "de 5 min) com timestamps repetidos, lacunas curtas (10-15 min) "
              "e uma lacuna longa. Por isso rolling por nº de linhas e por "
@@ -234,14 +234,13 @@ def analisar_regularidade(df_ordenado: pd.DataFrame) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Grelha regular, gaps e série analítica
+# Grelha regular,gaps e série analítica
 # ---------------------------------------------------------------------------
 
 def regularizar_series(df_unico: pd.DataFrame) -> pd.DataFrame:
     """Grelha de 5 min por doente com asfreq (NaN onde não há medição).
 
-    Regularizar != imputar: só se tornam explícitos os instantes sem
-    observação; glicose_observada nunca é alterada.
+    Regularizar != imputar: aqui só se tornam explícitos os instantes sem observação, a glicose_observada nunca é alterada.
     """
     partes = []
     for doente, d in df_unico.groupby("doente_id"):
@@ -285,18 +284,18 @@ def tratar_gaps(grelha: pd.DataFrame
     n_nan_depois = int(grelha["glicose_analitica"].isna().sum())
 
     # Dimensão das lacunas que ficaram por preencher
-    L = _titulo("4. REGULARIZAÇÃO E TRATAMENTO DE GAPS (Tarefas 4-5)")
-    L.append(f"Posições na grelha de 5 min              : {n}")
-    L.append(f"Medições únicas (após duplicados)        : {n_obs}")
+    L = _titulo("4. REGULARIZAÇÃO E TRATAMENTO DE GAPS")
+    L.append(f"Posições na grelha de 5 min : {n}")
+    L.append(f"Medições únicas (após duplicados) : {n_obs}")
     L.append(f"Posições introduzidas pela regularização : {n_nan_antes}")
     L.append(f"Missingness ANTES da regra de interpolação: "
              f"{n_nan_antes} ({n_nan_antes / n:.2%})")
     L.append(f"Regra: interpolação linear no tempo, só lacunas interiores "
-             f"de até {MAX_POSICOES_INTERPOLAVEIS} posições "
+             f"de ate {MAX_POSICOES_INTERPOLAVEIS} posições "
              f"(<= {MAX_POSICOES_INTERPOLAVEIS * PASSO_MIN} min).")
-    L.append(f"Valores interpolados                     : {n_interp}")
-    L.append(f"Valores que permanecem NaN               : {n_nan_depois}")
-    L.append(f"Missingness DEPOIS da regra              : "
+    L.append(f"Valores interpolados : {n_interp}")
+    L.append(f"Valores que permanecem NaN : {n_nan_depois}")
+    L.append(f"Missingness DEPOIS da regra : "
              f"{n_nan_depois} ({n_nan_depois / n:.2%})")
     por_doente = grelha.groupby("doente_id").agg(
         grelha=("glicose_observada", "size"),
@@ -316,12 +315,10 @@ def tratar_gaps(grelha: pd.DataFrame
 # Resumo horário
 # ---------------------------------------------------------------------------
 
-def resumir_por_hora(grelha: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
-    """Downsampling horário da glicose analítica, por doente.
+def resumir_por_hora(grelha: pd.DataFrame) -> pd.DataFrame:
+    """Downsampling (reduzir dados) horário da glicose analítica, por doente.
 
-    Convenção: intervalos [HH:00, HH+1:00), identificados pelo instante
-    inicial (label='left', closed='left'). É um resumo paralelo: a série
-    principal continua na grelha de 5 min.
+    Convenção: inte [HH:00, HH+1:00) identificados pelo instante inicial
     """
     linhas = []
     for doente, d in grelha.groupby("doente_id"):
@@ -344,22 +341,20 @@ def resumir_por_hora(grelha: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
 
     incompletas = out[out["n_obs_validas"] < out["n_posicoes_grelha"]]
     vazias = int((out["n_obs_validas"] == 0).sum())
-    L = _titulo("5. RESUMO HORÁRIO (Tarefa 6)")
-    L.append(f"Linhas exportadas (doente x hora)        : {len(out)}")
+    L = _titulo("5. RESUMO HORÁRIO")
+    L.append(f"Linhas exportadas (doente x hora) : {len(out)}")
     L.append("Convenção: intervalos [HH:00, HH+1:00), rotulados pelo início "
              "(label='left', closed='left').")
     L.append("Estatísticas: média, mínimo, máximo e nº de valores válidos de "
              "glicose_analitica; n_obs_reais conta só medições observadas.")
-    L.append(f"Horas com menos de 12 valores válidos    : {len(incompletas)}")
-    L.append(f"Horas sem nenhum valor válido            : {vazias}")
+    L.append(f"Horas com menos de 12 valores válidos : {len(incompletas)}")
+    L.append(f"Horas sem nenhum valor válido : {vazias}")
     L.append("Perda de resolução: o resumo horário esconde a ordem e a "
              "velocidade das descidas dentro da hora; por isso a média vem "
              "sempre acompanhada do nº de valores válidos.")
     return out, L
-
-
 # ---------------------------------------------------------------------------
-# Features temporais (passado e presente)
+# Features temporais(passado e presente)
 # ---------------------------------------------------------------------------
 
 def criar_features_temporais(grelha: pd.DataFrame) -> pd.DataFrame:
@@ -396,7 +391,7 @@ def criar_features_temporais(grelha: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# Variável-alvo
+# Variável -- alvo
 # ---------------------------------------------------------------------------
 
 def criar_target(df: pd.DataFrame) -> pd.DataFrame:
@@ -428,8 +423,8 @@ def construir_dataset_modelacao(df: pd.DataFrame
     """
     n0 = len(df)
     restante = df
-    L = _titulo("6. ELEGIBILIDADE PARA MODELAÇÃO (Tarefas 10-11)")
-    L.append(f"Posições na grelha                              : {n0}")
+    L = _titulo("6. ELEGIBILIDADE PARA MODELAÇÃO")
+    L.append(f"Posições na grelha : {n0}")
 
     def excluir(mask: pd.Series, motivo: str) -> None:
         nonlocal restante
@@ -453,9 +448,9 @@ def construir_dataset_modelacao(df: pd.DataFrame
             L.append(f"        (NaN em {c}: {n})")
     restante = restante[~sem_feat]
 
-    L.append(f"Observações elegíveis                           : "
+    L.append(f"Observações elegíveis : "
              f"{len(restante)}")
-    L.append(f"Total excluído                                  : "
+    L.append(f"Total excluído : "
              f"{n0 - len(restante)}")
     prev = restante[TARGET].mean()
     L.append(f"Prevalência de {TARGET}: {prev:.2%} "
@@ -491,15 +486,11 @@ def construir_X_y(modelacao: pd.DataFrame
 # ---------------------------------------------------------------------------
 
 def separar_treino_teste_temporal(modelacao: pd.DataFrame
-                                  ) -> tuple[pd.Index, pd.Index, pd.DataFrame,
-                                             list[str]]:
+                                  ) -> tuple[pd.Index, pd.Index, pd.DataFrame]:
     """70% iniciais de cada doente para treino e 30% finais para teste.
 
-    A partição é determinada pela ordem temporal, não por sorteio. Um doente
-    sem linhas suficientes para as duas partições é excluído da modelação e
-    registado no relatório (não se aborta o estudo inteiro por um doente);
-    se não sobrar nenhum, o programa pára. Devolve os índices (partilhados
-    pelos dois modelos), os timestamps de fronteira e os avisos.
+    a partição é determinada pela ordem temporal. Devolve os
+    índices (partilhados pelos dois modelos) e os timestamps de fronteira
     """
     idx_treino, idx_teste, fronteiras, avisos = [], [], [], []
     for doente, d in modelacao.groupby("doente_id"):
@@ -646,9 +637,8 @@ def escrever_resumo_modelos(resultados, y, idx_treino, idx_teste,
     for nome, c in zip(FEATURES_TEMPORAIS, coefs):
         L.append(f"  {nome:<28}{c:>9.4f}")
 
-    # Exploração ADICIONAL, separada do resultado principal (limiar 0.5).
-    # O limiar é fixado a priori como a prevalência do TREINO (não é
-    # afinado no teste), só para mostrar o efeito do limiar numa classe rara.
+    # Exploração ADICIONAL, separada do resultado principal (limiar 0.5)
+    # O limiar é fixado a priori como a prevalência do TREINO (não é afinado no teste), apenas para mostrar o efeito do limiar numa classe rara
     limiar = float(y_tr.mean())
     L += _titulo(f"Exploração adicional (não é o resultado principal): "
                  f"limiar = prevalência do treino = {limiar:.3f}")
@@ -685,7 +675,7 @@ def analise_temporal_adicional(df_unico: pd.DataFrame, caminho: Path) -> None:
     por_tempo = s.rolling("15min", min_periods=1).mean()
     d = (por_obs - por_tempo).abs()
     difere = d > 1e-9
-    L = ["ANÁLISE TEMPORAL ADICIONAL (Tarefa 20)", "=" * 60, "",
+    L = ["ANÁLISE TEMPORAL ADICIONAL", "=" * 60, "",
          f"Doente analisado: {doente} (série original, sem grelha; "
          f"{int(irregulares[doente])} intervalos diferentes de 5 min).",
          "Comparação: rolling(3) [3 linhas] vs rolling('15min') [duração].",
@@ -746,8 +736,7 @@ def validar_pipeline(grelha, df_features, modelacao, X_basal, X_temporal,
                d["glicose_lag_15min"].iloc[:3].isna().all(),
                "lags iniciais deveriam ser NaN")
 
-    # Alvo ausente sem observação real em t+30 (verificação independente,
-    # por consulta do timestamp t+30 e não por shift).
+    #  alvo ausente sem observação real em t+30 (verificação independente por lookup de timestamp, não por shift)
     obs = grelha.set_index(["doente_id", "timestamp"])["glicose_observada"]
     alvo = df_features.set_index(["doente_id", "timestamp"])[TARGET]
     chaves = pd.MultiIndex.from_arrays([
