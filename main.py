@@ -34,7 +34,7 @@ LIMIAR_HIPO = 70  # mg/dL
 MAX_POSICOES_INTERPOLAVEIS = 3  # lacunas de até 15 min (3 posições em falta)
 JANELA_MIN_PERIODOS = 3  # janela de 15 min = 3 pontos de 5 min, todos válidos
 EWM_SPAN = 6  # ~30 min de memória; só usa passado e presente
-FRACAO_TREINO = 0.70 #SPLIT
+FRACAO_TREINO = 0.70  # divisão temporal por doente
 RANDOM_STATE = 42
 
 FEATURES_BASAL = ["glicose_atual"]
@@ -51,7 +51,7 @@ TARGET = "hipoglicemia_30min"
 
 
 class ErroPipeline(Exception):
-    """Erro estrutural do pipeline, com mensagem compreensível"""
+    """Erro estrutural do pipeline, com mensagem compreensível."""
 
 
 def _titulo(texto: str) -> list[str]:
@@ -94,6 +94,15 @@ def validar_timestamps(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
         )
     if df["glicose_mg_dl"].isna().any():
         raise ErroPipeline("Existem valores de glicose em falta no ficheiro.")
+    # Texto na coluna da glicose faria rebentar comparações mais à frente
+    # com um traceback; aqui pára-se com uma mensagem compreensível.
+    glicose = pd.to_numeric(df["glicose_mg_dl"], errors="coerce")
+    n_nao_numericos = int(glicose.isna().sum())
+    if n_nao_numericos > 0:
+        raise ErroPipeline(
+            f"{n_nao_numericos} valores de glicose não numéricos. "
+            "Investigar antes de continuar.")
+    df["glicose_mg_dl"] = glicose
     return df, n_invalidos
 
 
@@ -225,13 +234,14 @@ def analisar_regularidade(df_ordenado: pd.DataFrame) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Grelha regular,gaps e série analítica
+# Grelha regular, gaps e série analítica
 # ---------------------------------------------------------------------------
 
 def regularizar_series(df_unico: pd.DataFrame) -> pd.DataFrame:
-    """Grelha de 5 min por doente com as freq (NaN onde não há medição).
+    """Grelha de 5 min por doente com asfreq (NaN onde não há medição).
 
-    Regularizar != imputar: aqui só se tornam explícitos os instantes sem observação, a glicose_observada nunca é alterada.
+    Regularizar != imputar: só se tornam explícitos os instantes sem
+    observação; glicose_observada nunca é alterada.
     """
     partes = []
     for doente, d in df_unico.groupby("doente_id"):
@@ -282,7 +292,7 @@ def tratar_gaps(grelha: pd.DataFrame
     L.append(f"Missingness ANTES da regra de interpolação: "
              f"{n_nan_antes} ({n_nan_antes / n:.2%})")
     L.append(f"Regra: interpolação linear no tempo, só lacunas interiores "
-             f"de ate {MAX_POSICOES_INTERPOLAVEIS} posições "
+             f"de até {MAX_POSICOES_INTERPOLAVEIS} posições "
              f"(<= {MAX_POSICOES_INTERPOLAVEIS * PASSO_MIN} min).")
     L.append(f"Valores interpolados                     : {n_interp}")
     L.append(f"Valores que permanecem NaN               : {n_nan_depois}")
@@ -306,10 +316,12 @@ def tratar_gaps(grelha: pd.DataFrame
 # Resumo horário
 # ---------------------------------------------------------------------------
 
-def resumir_por_hora(grelha: pd.DataFrame) -> pd.DataFrame:
-    """Downsampling (reduzir dados) horário da glicose analítica, por doente.
+def resumir_por_hora(grelha: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+    """Downsampling horário da glicose analítica, por doente.
 
-    Convenção: inte [HH:00, HH+1:00) identificados pelo instante inicial
+    Convenção: intervalos [HH:00, HH+1:00), identificados pelo instante
+    inicial (label='left', closed='left'). É um resumo paralelo: a série
+    principal continua na grelha de 5 min.
     """
     linhas = []
     for doente, d in grelha.groupby("doente_id"):
@@ -329,11 +341,25 @@ def resumir_por_hora(grelha: pd.DataFrame) -> pd.DataFrame:
         "min": "glicose_min", "max": "glicose_max",
         "count": "n_obs_validas"})
     out["glicose_media"] = out["glicose_media"].round(2)
-    return out
+
+    incompletas = out[out["n_obs_validas"] < out["n_posicoes_grelha"]]
+    vazias = int((out["n_obs_validas"] == 0).sum())
+    L = _titulo("5. RESUMO HORÁRIO (Tarefa 6)")
+    L.append(f"Linhas exportadas (doente x hora)        : {len(out)}")
+    L.append("Convenção: intervalos [HH:00, HH+1:00), rotulados pelo início "
+             "(label='left', closed='left').")
+    L.append("Estatísticas: média, mínimo, máximo e nº de valores válidos de "
+             "glicose_analitica; n_obs_reais conta só medições observadas.")
+    L.append(f"Horas com menos de 12 valores válidos    : {len(incompletas)}")
+    L.append(f"Horas sem nenhum valor válido            : {vazias}")
+    L.append("Perda de resolução: o resumo horário esconde a ordem e a "
+             "velocidade das descidas dentro da hora; por isso a média vem "
+             "sempre acompanhada do nº de valores válidos.")
+    return out, L
 
 
 # ---------------------------------------------------------------------------
-# Features temporais(passado e presente)
+# Features temporais (passado e presente)
 # ---------------------------------------------------------------------------
 
 def criar_features_temporais(grelha: pd.DataFrame) -> pd.DataFrame:
@@ -370,7 +396,7 @@ def criar_features_temporais(grelha: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# Variável -- alvo
+# Variável-alvo
 # ---------------------------------------------------------------------------
 
 def criar_target(df: pd.DataFrame) -> pd.DataFrame:
@@ -465,20 +491,25 @@ def construir_X_y(modelacao: pd.DataFrame
 # ---------------------------------------------------------------------------
 
 def separar_treino_teste_temporal(modelacao: pd.DataFrame
-                                  ) -> tuple[pd.Index, pd.Index, pd.DataFrame]:
+                                  ) -> tuple[pd.Index, pd.Index, pd.DataFrame,
+                                             list[str]]:
     """70% iniciais de cada doente para treino e 30% finais para teste.
 
-    a partição é determinada pela ordem temporal. Devolve os
-    índices (partilhados pelos dois modelos) e os timestamps de fronteira
+    A partição é determinada pela ordem temporal, não por sorteio. Um doente
+    sem linhas suficientes para as duas partições é excluído da modelação e
+    registado no relatório (não se aborta o estudo inteiro por um doente);
+    se não sobrar nenhum, o programa pára. Devolve os índices (partilhados
+    pelos dois modelos), os timestamps de fronteira e os avisos.
     """
-    idx_treino, idx_teste, fronteiras = [], [], []
+    idx_treino, idx_teste, fronteiras, avisos = [], [], [], []
     for doente, d in modelacao.groupby("doente_id"):
         d = d.sort_values("timestamp")
         n_tr = int(np.floor(FRACAO_TREINO * len(d)))
         if n_tr < 1 or len(d) - n_tr < 1:
-            raise ErroPipeline(
-                f"Doente {doente}: observações elegíveis insuficientes "
-                f"({len(d)}) para separar treino e teste.")
+            avisos.append(
+                f"AVISO: doente {doente} excluído da divisão treino/teste "
+                f"({len(d)} observações elegíveis, insuficientes).")
+            continue
         idx_treino.extend(d.index[:n_tr])
         idx_teste.extend(d.index[n_tr:])
         fronteiras.append({
@@ -486,8 +517,10 @@ def separar_treino_teste_temporal(modelacao: pd.DataFrame
             "n_teste": len(d) - n_tr,
             "ultimo_treino": d["timestamp"].iloc[n_tr - 1],
             "primeiro_teste": d["timestamp"].iloc[n_tr]})
+    if not idx_treino or not idx_teste:
+        raise ErroPipeline("Treino ou teste vazio após a divisão temporal.")
     return (pd.Index(idx_treino), pd.Index(idx_teste),
-            pd.DataFrame(fronteiras))
+            pd.DataFrame(fronteiras), avisos)
 
 
 # ---------------------------------------------------------------------------
@@ -613,8 +646,9 @@ def escrever_resumo_modelos(resultados, y, idx_treino, idx_teste,
     for nome, c in zip(FEATURES_TEMPORAIS, coefs):
         L.append(f"  {nome:<28}{c:>9.4f}")
 
-    # Exploração ADICIONAL, separada do resultado principal (limiar 0.5)
-    # O limiar é fixado a priori como a prevalência do TREINO (não é afinado no teste), apenas para mostrar o efeito do limiar numa classe rara
+    # Exploração ADICIONAL, separada do resultado principal (limiar 0.5).
+    # O limiar é fixado a priori como a prevalência do TREINO (não é
+    # afinado no teste), só para mostrar o efeito do limiar numa classe rara.
     limiar = float(y_tr.mean())
     L += _titulo(f"Exploração adicional (não é o resultado principal): "
                  f"limiar = prevalência do treino = {limiar:.3f}")
@@ -670,6 +704,17 @@ def analise_temporal_adicional(df_unico: pd.DataFrame, caminho: Path) -> None:
           "rolling('15min') com min_periods=3.",
           "Informação perdida/suavizada: a média móvel suaviza picos e "
           "descidas rápidas; por isso não substitui a série original."]
+
+    # shift(1) desloca VALORES (linha anterior, seja qual for o intervalo);
+    # shift(1, freq='5min') desloca o ÍNDICE (cada valor passa para t+5).
+    por_valor = s.shift(1)
+    por_indice = s.shift(1, freq=FREQ).reindex(s.index)
+    distintos = int((por_valor.notna() & (por_valor != por_indice)).sum())
+    L += ["", "shift(1) vs shift(1, freq='5min') (série original, sem grelha):",
+          f"  posições em que o 'valor anterior' difere: {distintos}",
+          "  shift(1) traz a linha anterior mesmo após uma lacuna; "
+          "shift(1, freq='5min') só traz o valor de há exatamente 5 min "
+          "(NaN se não existir). Na grelha regular coincidem."]
     caminho.write_text("\n".join(L) + "\n", encoding="utf-8")
 
 
@@ -701,7 +746,8 @@ def validar_pipeline(grelha, df_features, modelacao, X_basal, X_temporal,
                d["glicose_lag_15min"].iloc[:3].isna().all(),
                "lags iniciais deveriam ser NaN")
 
-    #  alvo ausente sem observação real em t+30 (verificação independente por lookup de timestamp, não por shift)
+    # Alvo ausente sem observação real em t+30 (verificação independente,
+    # por consulta do timestamp t+30 e não por shift).
     obs = grelha.set_index(["doente_id", "timestamp"])["glicose_observada"]
     alvo = df_features.set_index(["doente_id", "timestamp"])[TARGET]
     chaves = pd.MultiIndex.from_arrays([
@@ -803,14 +849,24 @@ def main() -> int:
 
         grelha, l = tratar_gaps(regularizar_series(df_unico))
         rel += l
-        horario = resumir_por_hora(grelha)
+        horario, l = resumir_por_hora(grelha)
+        rel += l
 
         feats = criar_target(criar_features_temporais(grelha))
         modelacao, l = construir_dataset_modelacao(feats)
         rel += l
         X_basal, X_temporal, y = construir_X_y(modelacao)
 
-        idx_tr, idx_te, fronteiras = separar_treino_teste_temporal(modelacao)
+        idx_tr, idx_te, fronteiras, avisos = separar_treino_teste_temporal(
+            modelacao)
+        rel += avisos
+        # Linhas de doentes excluídos saem de X e y, para os dois modelos
+        # continuarem a usar exatamente a mesma população.
+        manter = idx_tr.append(idx_te)
+        modelacao = modelacao.loc[manter.sort_values()]
+        X_basal, X_temporal, y = (X_basal.loc[modelacao.index],
+                                  X_temporal.loc[modelacao.index],
+                                  y.loc[modelacao.index])
         rel += validar_pipeline(grelha, feats, modelacao, X_basal,
                                 X_temporal, y, idx_tr, idx_te)
 
