@@ -6,12 +6,12 @@
 
 **Grupo 4** (`Grupo_4_VC3`)
 
-| Nome | Número de aluno |
-|------|-----------------|
-| Rafael Pereira | a22507906 |
-| Brian Franck | a22502756 |
-| Filipe Lopes | a22508487 |
-| Bernardo Margarido | a22508039 |
+| Nome |
+|------|
+| Rafael Pereira | 
+| Brian Franck | 
+| Filipe Lopes | 
+| Bernardo Margarido |
 
 ## Objetivo
 
