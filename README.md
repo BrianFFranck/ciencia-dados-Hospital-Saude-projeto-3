@@ -2,7 +2,7 @@
 
 **Ciência de Dados para a Saúde** · Licenciatura em Biomedicina Computacional e Inteligência Artificial
 
-## Grupo
+## Grupo 4
 
 **Grupo 4** (`Grupo_4_VC3`)
 
